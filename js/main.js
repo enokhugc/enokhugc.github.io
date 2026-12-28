@@ -57,6 +57,7 @@ function createPlayer(box) {
   let video = null;
   let retrying = false; // Downloading the whole file after a failed start
   let wanted = false; // The visitor asked for it to play
+  let resumeAt = 0;
 
   const isPlaying = () => (retrying ? wanted : Boolean(video) && !video.paused);
 
@@ -70,6 +71,7 @@ function createPlayer(box) {
 
   const play = () => {
     wanted = true;
+    if (!video.hasAttribute('src')) video.src = box.dataset.video;
     if (!retrying) video.play().catch(() => {}); // A file that fails to load is handled by the error event
     update();
   };
@@ -80,6 +82,19 @@ function createPlayer(box) {
     update();
   };
 
+  // Go back to the cover image and stop downloading. Several half-loaded videos
+  // would otherwise fill the connection and keep the next one from starting.
+  const release = (time) => {
+    wanted = false;
+    if (video && !retrying) {
+      resumeAt = time;
+      video.pause();
+      if (!video.src.startsWith('blob:')) video.removeAttribute('src');
+      video.load();
+    }
+    update();
+  };
+
   const createVideo = () => {
     video = document.createElement('video');
     video.playsInline = true;
@@ -87,7 +102,11 @@ function createPlayer(box) {
     ['play', 'pause', 'emptied'].forEach((name) => video.addEventListener(name, update));
     video.addEventListener('waiting', () => box.classList.add('is-loading'));
     video.addEventListener('playing', () => box.classList.remove('is-loading'));
-    video.addEventListener('ended', () => video.load()); // Back to the cover image
+    video.addEventListener('ended', () => release(0));
+    video.addEventListener('loadedmetadata', () => {
+      if (resumeAt) video.currentTime = resumeAt;
+      resumeAt = 0;
+    });
 
     // Safari can refuse to stream from Cloudflare Pages, so download the whole file and try again.
     // If that fails too, the file is missing: go back to the plain placeholder.
@@ -113,7 +132,6 @@ function createPlayer(box) {
       button.remove();
     });
 
-    video.src = box.dataset.video;
     button.before(video);
   };
 
@@ -126,7 +144,7 @@ function createPlayer(box) {
       return;
     }
     players.forEach((other) => {
-      if (other.box !== box) other.pause();
+      if (other.box !== box) other.stop();
     });
     play();
   });
@@ -134,7 +152,7 @@ function createPlayer(box) {
   box.classList.add('is-ready');
   box.append(button);
   update();
-  players.push({ box, pause });
+  players.push({ box, pause, stop: () => release(video?.currentTime || resumeAt) });
 }
 
 // Pause a video when it is scrolled out of view
